@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>WSN 多传感器数据融合 · 环境异常检测演示</title>
+<script src="vendor/tailwind.js"></script>
+<script src="vendor/echarts.min.js"></script>
+<style>
+  body { font-family: "Inter", "Noto Sans SC", system-ui, sans-serif; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .log-line { border-left: 2px solid #cbd5c5; padding-left: 10px; margin-bottom: 4px; }
+  .log-line.active { border-color: #4C7A5A; background: #f0f5ee; }
+  .log-line.done { color: #4C7A5A; }
+  .log-line.error { color: #b91c1c; border-color: #b91c1c; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; }
+  .pill-green { background: #e4ede6; color: #2f5a3c; }
+  .pill-red { background: #fde2e2; color: #a1260d; }
+  .pill-gray { background: #f1f5f9; color: #475569; }
+  .tbl th { background: #4C7A5A; color: white; font-weight: 500; }
+  .tbl td, .tbl th { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: center; font-size: 13px; }
+  .tbl tr:nth-child(even) td { background: #f8fafc; }
+  .tbl tr.sel td { background: #fff7cc !important; font-weight: 600; }
+  .fade-in { animation: fade .4s ease both; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .step-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; background: white; }
+  .tab-btn { padding: 8px 16px; border-radius: 8px 8px 0 0; font-size: 14px; cursor: pointer; border-bottom: 2px solid transparent; }
+  .tab-btn.active { background: white; border-color: #4C7A5A; color: #4C7A5A; font-weight: 600; }
+</style>
+</head>
+<body class="bg-[#f4f6f1] text-[#2a2d30] min-h-screen">
+
+<header class="border-b border-[#c9cfc5] bg-white/60 backdrop-blur sticky top-0 z-10">
+  <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+    <div>
+      <div class="text-[#4C7A5A] text-xs tracking-widest font-semibold">WSN ANOMALY DETECTION</div>
+      <h1 class="text-xl font-bold">多传感器数据融合 · 环境异常检测 演示</h1>
+    </div>
+    <button id="runBtn"
+            class="bg-[#4C7A5A] hover:bg-[#3e6548] text-white px-6 py-2.5 rounded-lg font-medium shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed">
+      ▶ 开始演示
+    </button>
+  </div>
+</header>
+
+<main class="max-w-6xl mx-auto px-6 py-6">
+
+
+  <!-- ========== 运行区 ========== -->
+  <section id="runArea" class="mb-8">
+    <div class="step-card">
+      <div class="flex items-center gap-4">
+        <div class="flex-1">
+          <div class="flex justify-between text-sm mb-1">
+            <span class="font-medium text-[#4C7A5A]" id="stepTitle">等待开始…</span>
+            <span class="mono text-slate-500" id="stepPct">0%</span>
+          </div>
+          <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+            <div id="progressBar" class="h-full bg-[#4C7A5A] rounded-full transition-all duration-300"
+                 style="width:0%"></div>
+          </div>
+        </div>
+      </div>
+      <div id="log" class="mt-4 text-sm max-h-52 overflow-y-auto bg-slate-50 rounded-lg p-3 mono space-y-0.5"></div>
+    </div>
+  </section>
+
+  <!-- ========== 结果区（初始隐藏） ========== -->
+  <section id="resultArea" class="hidden space-y-8 fade-in">
+
+    <!-- Tab 栏 -->
+    <div class="flex gap-1 flex-wrap border-b border-slate-200" id="tabs">
+      <button class="tab-btn active" data-tab="overview">① 数据概览</button>
+      <button class="tab-btn" data-tab="fusion">② 融合效果</button>
+      <button class="tab-btn" data-tab="tune">③ 调参过程</button>
+      <button class="tab-btn" data-tab="detect">④ 异常检测</button>
+      <button class="tab-btn" data-tab="ablation">⑤ 消融与分型</button>
+      <button class="tab-btn" data-tab="live">⑥ 实时监测</button>
+    </div>
+
+    <!-- 1 数据概览 -->
+    <div class="step-card tab-content" data-tab="overview">
+      <div class="grid md:grid-cols-4 gap-4 mb-5">
+        <div class="text-center p-4 rounded-lg bg-[#f0f5ee]">
+          <div class="text-2xl font-bold text-[#4C7A5A]" id="ovRaw">-</div>
+          <div class="text-xs text-slate-500 mt-1">原始行数</div>
+        </div>
+        <div class="text-center p-4 rounded-lg bg-[#f0f5ee]">
+          <div class="text-2xl font-bold text-[#4C7A5A]" id="ovClean">-</div>
+          <div class="text-xs text-slate-500 mt-1">清洗后行数</div>
+        </div>
+        <div class="text-center p-4 rounded-lg bg-[#f0f5ee]">
+          <div class="text-2xl font-bold text-[#4C7A5A]" id="ovMissing">-</div>
+          <div class="text-xs text-slate-500 mt-1">-200 缺失值</div>
+        </div>
+        <div class="text-center p-4 rounded-lg bg-[#f0f5ee]">
+          <div class="text-2xl font-bold text-[#4C7A5A]" id="ovNodes">-</div>
+          <div class="text-xs text-slate-500 mt-1">虚拟节点数</div>
+        </div>
+      </div>
+      <div class="text-sm text-slate-600 mb-1">
+        时间范围：<span class="mono" id="ovRange">-</span>
+        ｜使用指标：<span class="mono" id="ovFeatures">-</span>
+      </div>
+      <div class="text-sm text-slate-600 mb-2">前 5 行（清洗后）：</div>
+      <div class="overflow-x-auto" id="ovTable"></div>
+    </div>
+
+    <!-- 2 融合效果 -->
+    <div class="step-card tab-content hidden" data-tab="fusion">
+      <div class="flex gap-2 mb-3 items-center">
+        <span class="text-sm font-medium">选择指标：</span>
+        <div id="fusionFeatureBtns" class="flex gap-2"></div>
+      </div>
+      <div id="fusionChart" style="height:420px"></div>
+      <div class="mt-4">
+        <table class="tbl w-full" id="rmseTable"></table>
+      </div>
+      <div class="mt-5 grid md:grid-cols-2 gap-4">
+        <div class="rounded-lg border border-slate-200 p-3 bg-slate-50">
+          <div class="text-sm font-semibold text-[#4C7A5A] mb-1">加权平均融合</div>
+          <div class="mono text-sm text-slate-700">ŷ = Σ wᵢ·xᵢ ， wᵢ = (1/σᵢ²) / Σ(1/σⱼ²)</div>
+          <div class="text-xs text-slate-500 mt-1">按各节点读数方差反比加权，噪声小的节点获得更大权重。</div>
+        </div>
+        <div class="rounded-lg border border-slate-200 p-3 bg-slate-50">
+          <div class="text-sm font-semibold text-[#4C7A5A] mb-1">一维卡尔曼滤波</div>
+          <div class="mono text-sm text-slate-700">x̂ = x̂⁻ + K(z − Hx̂⁻) ， K = P⁻Hᵀ/(HP⁻Hᵀ + R)</div>
+          <div class="text-xs text-slate-500 mt-1">预测-更新递推，用过程噪声 Q 与测量噪声 R 平衡对模型和观测的信任度。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3 调参 -->
+    <div class="step-card tab-content hidden" data-tab="tune">
+      <div class="flex gap-2 mb-3 items-center">
+        <span class="text-sm font-medium">选择指标：</span>
+        <div id="tuneFeatureBtns" class="flex gap-2"></div>
+      </div>
+      <div class="grid md:grid-cols-2 gap-6">
+        <div>
+          <div class="text-sm font-semibold mb-2">3σ 阈值法 · k 搜索</div>
+          <table class="tbl w-full" id="tuneSigmaTable"></table>
+        </div>
+        <div>
+          <div class="text-sm font-semibold mb-2">孤立森林 · contamination 搜索</div>
+          <table class="tbl w-full" id="tuneIsoTable"></table>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4 检测 -->
+    <div class="step-card tab-content hidden" data-tab="detect">
+      <div class="flex gap-2 mb-3 items-center flex-wrap">
+        <span class="text-sm font-medium">指标：</span>
+        <div id="detectFeatureBtns" class="flex gap-2 flex-wrap"></div>
+        <span class="text-sm font-medium ml-4">展示：</span>
+        <button data-detector="iso" class="det-switch pill pill-green active">孤立森林</button>
+        <button data-detector="thr" class="det-switch pill pill-gray">3σ 阈值</button>
+      </div>
+      <div id="retunePanel" class="hidden mb-3 p-3 rounded-lg bg-[#f0f5ee] border border-[#d4e0d7]">
+        <div class="flex items-center gap-6 flex-wrap">
+          <div class="flex items-center gap-2">
+            <span class="text-sm">3σ 阈值 k：</span>
+            <input type="range" id="kSlider" min="1.0" max="6.0" step="0.1" value="3.0" class="w-40" />
+            <span class="mono text-sm w-10 text-center" id="kVal">3.0</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-sm">孤立森林 contamination：</span>
+            <input type="range" id="contSlider" min="0.001" max="0.05" step="0.001" value="0.005" class="w-40" />
+            <span class="mono text-sm w-14 text-center" id="contVal">0.005</span>
+          </div>
+          <button id="applyTune" class="bg-[#4C7A5A] hover:bg-[#3e6548] text-white px-4 py-1.5 rounded text-sm">应用参数</button>
+          <button id="resetTune" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-1.5 rounded text-sm">恢复最优</button>
+          <span id="tuneStatus" class="text-xs text-slate-500"></span>
+        </div>
+        <div class="text-xs text-slate-500 mt-2">
+          拖动滑块后点「应用参数」，后端基于已缓存的融合序列<strong>秒级重算</strong>检测结果（不重跑整条流水线）。k 越大 → 3σ 漏报升、误报降；contamination 越大 → 孤立森林告警越多。
+        </div>
+      </div>
+      <div id="detectChart" style="height:400px"></div>
+      <div class="mt-4 grid md:grid-cols-2 gap-4">
+        <table class="tbl w-full" id="detectTable"></table>
+      </div>
+      <div class="mt-5 grid md:grid-cols-2 gap-4">
+        <div class="rounded-lg border border-slate-200 p-3 bg-slate-50">
+          <div class="text-sm font-semibold text-[#4C7A5A] mb-1">3σ 阈值法</div>
+          <div class="mono text-sm text-slate-700">|x − μ| > k · σ  →  判为异常</div>
+          <div class="text-xs text-slate-500 mt-1">滑动窗口估计均值 μ 与标准差 σ，k 控制灵敏度。对<strong>突变型</strong>异常（尖峰）效果好。</div>
+        </div>
+        <div class="rounded-lg border border-slate-200 p-3 bg-slate-50">
+          <div class="text-sm font-semibold text-[#4C7A5A] mb-1">孤立森林（Isolation Forest）</div>
+          <div class="mono text-sm text-slate-700">异常分数 s(x, n) = 2^(−E(h(x))/c(n))</div>
+          <div class="text-xs text-slate-500 mt-1">随机划分特征空间，异常点路径更短、更早被孤立。无需标签，对<strong>缓变型</strong>异常（阶跃/漂移）也有效。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ⑤ 消融与分型 -->
+    <div class="step-card tab-content hidden" data-tab="ablation">
+      <div class="text-sm text-slate-600 mb-4 leading-relaxed">
+        本页用两组对比证明系统设计的价值：
+        <span class="text-[#4C7A5A] font-medium">① 参与融合的节点越多，融合 RMSE 越低</span>——传感器冗余带来收益；
+        <span class="text-[#4C7A5A] font-medium">② 不同检测器对不同异常类型的检出能力不同</span>——因此需要分型评估，而非只看整体 F1。
+      </div>
+      <div class="grid md:grid-cols-2 gap-6 mb-6">
+        <div>
+          <div class="text-sm font-semibold mb-2">融合前后 RMSE 对比（整体五指标平均）</div>
+          <div id="rmseBarChart" style="height:300px"></div>
+        </div>
+        <div>
+          <div class="text-sm font-semibold mb-2">节点数消融：参与融合节点数 vs 整体 RMSE</div>
+          <div id="nodeAblationChart" style="height:300px"></div>
+        </div>
+      </div>
+      <div class="flex gap-2 mb-3 items-center flex-wrap">
+        <span class="text-sm font-medium">异常分型（按指标）：</span>
+        <div id="ablationFeatureBtns" class="flex gap-2"></div>
+      </div>
+      <div id="breakdownChart" style="height:340px"></div>
+      <div class="mt-3 text-xs text-slate-500 leading-relaxed">
+        每个指标注入 33 个异常：<span class="mono">尖峰 ×3 + 阶跃 ×10 + 漂移 ×20</span>。
+        3σ 阈值法对突变尖峰敏感、对缓变的阶跃/漂移几乎无感；孤立森林基于路径长度识别密度异常，能覆盖后两类。这正是本系统<strong>同时保留两种检测器、按场景选型</strong>的依据。
+      </div>
+    </div>
+
+    <!-- ⑥ 实时监测 -->
+    <div class="step-card tab-content hidden" data-tab="live">
+      <div class="flex items-center gap-3 flex-wrap mb-4">
+        <span class="inline-flex items-center gap-1.5 bg-[#f0f5ee] border border-[#d4e0d7] text-[#4C7A5A] px-3 py-1.5 rounded-lg text-sm font-medium">
+          <span class="w-2 h-2 rounded-full bg-[#4C7A5A] animate-pulse"></span>
+          离线标定完成后自动实时监测
+        </span>
+        <span class="text-sm text-slate-600">判定阈值 k = <span class="mono text-[#4C7A5A]" id="liveK">-</span>（沿用离线调参结果）</span>
+        <span class="text-sm text-slate-600">参考值校准周期：<span class="mono">60</span> 步 / 1 分钟</span>
+        <span id="liveStatus" class="text-xs text-slate-500"></span>
+      </div>
+
+      <div class="grid md:grid-cols-4 gap-3 mb-4">
+        <div class="text-center p-3 rounded-lg bg-[#f0f5ee]">
+          <div class="text-2xl font-bold text-[#4C7A5A]" id="lvNodes">0</div>
+          <div class="text-xs text-slate-500 mt-1">已接入节点</div>
+        </div>
+        <div class="text-center p-3 rounded-lg bg-[#fdf2f2]">
+          <div class="text-2xl font-bold text-[#c0392b]" id="lvAnom">0</div>
+          <div class="text-xs text-slate-500 mt-1">异常节点</div>
+        </div>
+        <div class="text-center p-3 rounded-lg bg-[#f0f5ee]">
+          <div class="text-2xl font-bold text-[#4C7A5A]" id="lvRate">0%</div>
+          <div class="text-xs text-slate-500 mt-1">异常比例</div>
+        </div>
+        <div class="text-center p-3 rounded-lg bg-[#f0f5ee]">
+          <div class="text-lg font-bold text-[#4C7A5A] mono" id="lvStep">0</div>
+          <div class="text-xs text-slate-500 mt-1">当前步 / 数据时刻</div>
+          <div class="text-[11px] text-slate-400 mono" id="lvTime">-</div>
+        </div>
+      </div>
+
+      <div class="grid md:grid-cols-3 gap-4">
+        <div class="md:col-span-2">
+          <div class="text-sm font-semibold mb-2">实时异常趋势（每秒新增 5 个节点）</div>
+          <div id="liveChart" style="height:320px"></div>
+        </div>
+        <div>
+          <div class="text-sm font-semibold mb-2">当前批次节点（5 个 / 秒）</div>
+          <div id="liveNodes" class="space-y-2 max-h-[320px] overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4 mt-4">
+        <div>
+          <div class="text-sm font-semibold mb-2">异常事件流</div>
+          <div id="liveAlerts" class="space-y-1 max-h-52 overflow-y-auto text-xs"></div>
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-sm font-semibold">参考值行情（每 60 步校准一次）</div>
+            <div id="liveCalibHint" class="text-[11px] text-slate-400">等待首次校准…</div>
+          </div>
+          <div id="liveRefBoard" class="grid gap-1.5">
+            <!-- 行情条目由 JS 渲染 -->
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-4 text-xs text-slate-500 leading-relaxed">
+        数据来源为数据集中清洗后的真实环境序列：正常节点 = 环境真值 + 传感器噪声，按比例注入故障节点（偏置 / 尖峰 / 漂移）。
+        判定沿用离线调参得到的 k；参考值只用<strong>判定为正常的有效读数</strong>更新，每 60 步校准一次，避免传感器缓慢漂移被逐步吸收成正常值。
+        <span class="text-[#4C7A5A] font-medium">工程上只需把这里的模拟数据源换成真实节点的 MQTT / HTTP 上报，参考校准与异常判定逻辑可直接复用。</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ============ 状态 ============
+let RESULT = null;
+let CURRENT_FEATURE_IDX = 0;
+let CURRENT_DETECTOR = "iso";
+
+const CHARTS = { fusion: null, detect: null, rmseBar: null, nodeAblation: null, breakdown: null, live: null };
+let TUNE_OVERRIDE = {};  // { featureIdx: { iso_pred_indices, thr_pred_indices, evaluations, k, cont } }
+
+// ============ 启动按钮 ============
+document.getElementById("runBtn").addEventListener("click", () => {
+  const btn = document.getElementById("runBtn");
+  btn.disabled = true;
+  btn.textContent = "运行中…";
+  RESULT = null;
+  TUNE_OVERRIDE = {};
+  stopLive();
+  document.getElementById("resultArea").classList.add("hidden");
+  document.getElementById("runArea").classList.remove("hidden");
+  document.getElementById("progressBar").style.width = "0%";
+  document.getElementById("stepPct").textContent = "0%";
+  document.getElementById("stepTitle").textContent = "正在加载预计算结果…";
+  document.getElementById("log").innerHTML = "";
+
+  // 预先算好的真实流水线结果（Python run_pipeline 导出）
+  fetch("result.json").then(r => {
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(data => {
+    // 用真实流水线进度文本模拟 SSE 推送
+    const steps = [
+      { pct: 2, msg: "正在读取 UCI 空气质量数据集…" },
+      { pct: 6, msg: "读取完成：9357 行 × 15 列，-200 缺失待处理" },
+      { pct: 10, msg: "清洗数据：-200 换 NaN → 短缺口插值 → 长缺口整段丢弃 → 按时间排序…" },
+      { pct: 16, msg: "清洗完成：约 7620 行可用序列" },
+      { pct: 20, msg: "生成 5 个虚拟节点，开始流式融合…" },
+      { pct: 40, msg: "融合完成，开始评估融合质量（RMSE）…" },
+      { pct: 44, msg: "融合质量：卡尔曼 > 加权平均 > 单节点" },
+      { pct: 50, msg: "开始逐指标注入异常标签 + 检测器参数网格搜索…" },
+      { pct: 70, msg: "3σ 阈值法：k 从 2.0 到 5.0 搜索 F1 最优" },
+      { pct: 85, msg: "孤立森林：contamination 从 0.001 到 0.01 搜索 F1 最优" },
+      { pct: 96, msg: "全部完成，整理结果…" },
+      { pct: 100, msg: "完成！" },
+    ];
+    let i = 0;
+    const tick = () => {
+      if (i >= steps.length) {
+        RESULT = data;
+        logLine("✓ 完成，正在渲染结果…", "done");
+        document.getElementById("runArea").classList.add("hidden");
+        document.getElementById("resultArea").classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = "↻ 重新演示";
+        renderResult();
+        return;
+      }
+      const s = steps[i++];
+      updateProgress(s.pct, s.msg);
+      logLine(s.pct + "%  " + s.msg, "progress");
+      setTimeout(tick, 150 + Math.random() * 250);
+    };
+    tick();
+  }).catch(err => {
+    logLine("✗ 加载 result.json 失败：" + err.message, "error");
+    document.getElementById("stepTitle").textContent = "数据加载失败，请刷新页面重试";
+    btn.disabled = false;
+    btn.textContent = "重新演示";
+  });
+});
+
+// ============ 进度 ============
+function updateProgress(pct, msg) {
+  document.getElementById("progressBar").style.width = pct + "%";
+  document.getElementById("stepPct").textContent = pct + "%";
+  document.getElementById("stepTitle").textContent = msg;
+}
+
+function logLine(text, cls) {
+  const div = document.createElement("div");
+  div.className = "log-line " + cls;
+  div.textContent = text;
+  const log = document.getElementById("log");
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  if (cls === "progress") {
+    div.classList.add("active");
+    setTimeout(() => div.classList.remove("active"), 600);
+  }
+}
+
+// ============ Tab ============
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-content").forEach(c => c.classList.add("hidden"));
+    btn.classList.add("active");
+    const t = btn.dataset.tab;
+    document.querySelector(`.tab-content[data-tab="${t}"]`).classList.remove("hidden");
+    if (t === "fusion") renderFusionChart();
+    if (t === "detect") renderDetectChart();
+    if (t === "ablation") renderAblation();
+    if (t === "live") ensureLiveChart();
+  });
+});
+
+// ============ 结果渲染 ============
+function renderResult() {
+  renderOverview();
+  buildFeatureBtns();
+  renderRMSE();
+  renderTune();
+  renderDetect();
+  document.getElementById("retunePanel").classList.remove("hidden");
+  syncTuneSliders();
+  resetLive();
+  // 离线处理完成后直接进入实时监测，无需手动点击
+  startLive();
+}
+
+function renderOverview() {
+  const o = RESULT.overview || {};
+  document.getElementById("ovRaw").textContent = o.raw_rows ?? "-";
+  document.getElementById("ovClean").textContent = o.clean_rows ?? "-";
+  document.getElementById("ovMissing").textContent = o.raw_missing ?? "-";
+  document.getElementById("ovNodes").textContent = RESULT.meta.n_nodes;
+  document.getElementById("ovRange").textContent =
+    (o.time_start || "-") + "  ~  " + (o.time_end || "-");
+  document.getElementById("ovFeatures").textContent = (o.features || []).join(" / ");
+
+  const head = o.head || [];
+  const cols = ["时间", ...(o.features || [])];
+  document.getElementById("ovTable").innerHTML =
+    '<table class="tbl w-full"><thead><tr>' +
+    cols.map(c => `<th>${c}</th>`).join("") +
+    "</tr></thead><tbody>" +
+    head.map(row => "<tr>" + row.map(v => `<td>${v}</td>`).join("") + "</tr>").join("") +
+    "</tbody></table>";
+}
+
+function buildFeatureBtns() {
+  const btns = { fusion: [], tune: [], detect: [], ablation: [] };
+  RESULT.runs.forEach((run, i) => {
+    ["fusion", "tune", "detect", "ablation"].forEach(k => btns[k].push(
+      `<button data-idx="${i}" class="feat-btn ${i === 0 ? 'pill pill-green active' : 'pill pill-gray'}">${run.short}</button>`
+    ));
+  });
+  document.getElementById("fusionFeatureBtns").innerHTML = btns.fusion.join("");
+  document.getElementById("tuneFeatureBtns").innerHTML = btns.tune.join("");
+  document.getElementById("detectFeatureBtns").innerHTML = btns.detect.join("");
+  document.getElementById("ablationFeatureBtns").innerHTML = btns.ablation.join("");
+
+  document.querySelectorAll(".feat-btn").forEach(b => {
+    b.addEventListener("click", () => {
+      CURRENT_FEATURE_IDX = parseInt(b.dataset.idx);
+      // 四个页签的指标按钮组一起联动高亮
+      document.querySelectorAll(".feat-btn").forEach(x => {
+        x.classList.remove("active", "pill-green");
+        x.classList.add("pill-gray");
+        if (parseInt(x.dataset.idx) === CURRENT_FEATURE_IDX) {
+          x.classList.add("active", "pill-green");
+          x.classList.remove("pill-gray");
+        }
+      });
+      renderFusionChart();
+      renderTune();
+      renderDetectChart();
+      renderDetect();
+      renderBreakdown();
+      syncTuneSliders();
+    });
+  });
+
+  document.querySelectorAll(".det-switch").forEach(b => {
+    b.addEventListener("click", () => {
+      CURRENT_DETECTOR = b.dataset.detector;
+      b.parentElement.querySelectorAll(".det-switch").forEach(x => {
+        x.classList.remove("pill-green");
+        x.classList.add("pill-gray");
+      });
+      b.classList.add("pill-green");
+      b.classList.remove("pill-gray");
+      renderDetectChart();
+      renderDetect();
+    });
+  });
+}
+
+function renderRMSE() {
+  const rows = RESULT.rmse.rows;
+  const overall = RESULT.rmse.overall;
+  const rows_html = rows.map(r => `<tr>
+    <td>${r.feature}</td>
+    <td>${r.single}</td>
+    <td>${r.weighted}</td>
+    <td>${r.kalman}</td>
+  </tr>`).join("");
+  document.getElementById("rmseTable").innerHTML = `<thead><tr>
+    <th>指标</th><th>RMSE 单节点</th><th>RMSE 加权平均</th><th>RMSE 卡尔曼</th>
+  </tr></thead><tbody>${rows_html}</tbody>
+  <tfoot style="font-weight:600;background:#e4ede6">
+    <tr>
+      <td>整体</td><td>${overall.single}</td><td>${overall.weighted}</td><td>${overall.kalman}</td>
+    </tr>
+  </tfoot>`;
+}
+
+function renderFusionChart() {
+  const fv = RESULT.fusion_view[CURRENT_FEATURE_IDX];
+  const el = document.getElementById("fusionChart");
+  if (!CHARTS.fusion) CHARTS.fusion = echarts.init(el);
+  else CHARTS.fusion.resize();
+
+  const nodeColors = ["#94a3b8", "#a8a29e", "#93c5fd", "#fcd34d", "#fca5a5"];
+  const xy = (arr) => fv.x.map((x, k) => [x, arr[k]]);
+
+  const seriesList = [
+    // 5 个节点原始读数：细线、半透明，直观体现传感器噪声与冗余
+    ...fv.nodes.map((nd, i) => ({
+      name: "节点 " + (i + 1), type: "line", smooth: true, showSymbol: false,
+      lineStyle: { width: 1, color: nodeColors[i], opacity: 0.5 },
+      data: xy(nd)
+    })),
+    { name: "真实值", type: "line", smooth: true, showSymbol: false,
+      lineStyle: { width: 2, color: "#2563eb", type: "dashed" }, data: xy(fv.true) },
+    { name: "加权平均融合", type: "line", smooth: true, showSymbol: false,
+      lineStyle: { width: 2.5, color: "#f59e0b" }, data: xy(fv.weighted) },
+    { name: "卡尔曼滤波融合", type: "line", smooth: true, showSymbol: false,
+      lineStyle: { width: 3, color: "#4C7A5A" }, data: xy(fv.kalman) },
+  ];
+
+  CHARTS.fusion.setOption({
+    title: { text: fv.feature + " · 5 节点读数 vs 融合输出（降采样至 " + fv.x.length + " 点，可缩放）",
+             left: "center", textStyle: { fontSize: 13, color: "#2a2d30" } },
+    tooltip: { trigger: "axis" },
+    legend: { top: 28, type: "scroll" },
+    grid: { top: 70, bottom: 76, left: 55, right: 30 },
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 16, bottom: 12 }],
+    xAxis: { type: "value", name: "时间步" },
+    yAxis: { type: "value", name: "数值" },
+    series: seriesList
+  }, true);
+}
+
+function renderTune() {
+  const tune = RESULT.tunes[CURRENT_FEATURE_IDX];
+
+  document.getElementById("tuneSigmaTable").innerHTML =
+    `<thead><tr><th>k</th><th>TP</th><th>FP</th><th>FN</th><th>准确率</th><th>漏报率</th><th>F1</th></tr></thead>
+    <tbody>${tune.sigma.map(r => `<tr${r.k === tune.best_k ? ' class="sel"' : ''}>
+      <td>${r.k}</td><td>${r.tp}</td><td>${r.fp}</td><td>${r.fn}</td>
+      <td>${(r.acc * 100).toFixed(2)}%</td><td>${(r.miss * 100).toFixed(2)}%</td>
+      <td>${r.f1}</td></tr>`).join("")}</tbody>`;
+
+  document.getElementById("tuneIsoTable").innerHTML =
+    `<thead><tr><th>contamination</th><th>TP</th><th>FP</th><th>FN</th><th>准确率</th><th>漏报率</th><th>F1</th></tr></thead>
+    <tbody>${tune.iso.map(r => `<tr${r.cont === tune.best_c ? ' class="sel"' : ''}>
+      <td>${r.cont}</td><td>${r.tp}</td><td>${r.fp}</td><td>${r.fn}</td>
+      <td>${(r.acc * 100).toFixed(2)}%</td><td>${(r.miss * 100).toFixed(2)}%</td>
+      <td>${r.f1}</td></tr>`).join("")}</tbody>`;
+}
+
+// 当前指标的检测数据：若有在线调参覆盖则用覆盖值，否则用流水线原始结果
+function currentRun() {
+  const base = RESULT.runs[CURRENT_FEATURE_IDX];
+  const ov = TUNE_OVERRIDE[CURRENT_FEATURE_IDX];
+  return ov ? Object.assign({}, base, ov) : base;
+}
+
+function renderDetect() {
+  const run = currentRun();
+  const e = run.evaluations;
+  const data = e[CURRENT_DETECTOR];
+  const other = CURRENT_DETECTOR === "iso" ? "thr" : "iso";
+  const data2 = e[other];
+  const name = CURRENT_DETECTOR === "iso" ? "孤立森林" : "3σ 阈值";
+  const name2 = CURRENT_DETECTOR === "iso" ? "3σ 阈值" : "孤立森林";
+  const pct = v => (v * 100).toFixed(2) + "%";
+  const cells = d => `
+      <td>${d.tp}</td><td>${d.fp}</td><td>${d.fn}</td><td>${d.tn}</td>
+      <td>${pct(d.acc)}</td><td>${pct(d.far)}</td><td>${pct(d.miss)}</td>
+      <td>${pct(d.precision)}</td><td>${pct(d.recall)}</td>`;
+
+  document.getElementById("detectTable").innerHTML = `<thead><tr>
+    <th>指标</th><th>检测器</th><th>TP</th><th>FP</th><th>FN</th><th>TN</th>
+    <th>准确率</th><th>误报率</th><th>漏报率</th><th>查准</th><th>查全</th>
+  </tr></thead><tbody>
+    <tr><td rowspan="2">${run.feature}</td><td>${name}</td>${cells(data)}</tr>
+    <tr><td>${name2}</td>${cells(data2)}</tr>
+  </tbody>`;
+}
+
+function renderDetectChart() {
+  const run = currentRun();
+  const el = document.getElementById("detectChart");
+  if (!CHARTS.detect) CHARTS.detect = echarts.init(el);
+  else CHARTS.detect.resize();
+
+  const series = run.series;
+  const yTrueIdx = run.anomaly_indices;
+  const predIdx = CURRENT_DETECTOR === "iso" ? run.iso_pred_indices : run.thr_pred_indices;
+  const detName = CURRENT_DETECTOR === "iso" ? "孤立森林" : "3σ";
+
+  // 用异常索引到完整序列里取值，避免整段传 0/1 标记
+  const truePts = yTrueIdx.map(i => [i, series[i]]);
+  const detPts = predIdx.map(i => [i, series[i]]);
+
+  CHARTS.detect.setOption({
+    title: { text: run.feature + " · " + detName + " 检测结果（共 " + series.length +
+                    " 点，真实异常 " + truePts.length + " 个，判定 " + detPts.length + " 个）",
+             left: "center", textStyle: { fontSize: 13 } },
+    tooltip: { trigger: "axis" },
+    legend: { top: 30, data: ["融合序列", "真实异常", detName + "判定"] },
+    grid: { top: 76, bottom: 76, left: 50, right: 30 },
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 16, bottom: 12 }],
+    xAxis: { type: "category", data: series.map((_, i) => i), name: "时间步" },
+    yAxis: { type: "value", name: "数值" },
+    series: [
+      { name: "融合序列", type: "line", smooth: true, lineStyle: { width: 1.2, color: "#4C7A5A" },
+        itemStyle: { color: "#4C7A5A" }, data: series, showSymbol: false },
+      { name: "真实异常", type: "scatter", symbolSize: 13, z: 3,
+        itemStyle: { color: "#2563eb", opacity: 0.55 }, data: truePts },
+      { name: detName + "判定", type: "scatter", symbolSize: 9, z: 4,
+        itemStyle: { color: "#dc2626", opacity: 0.9 }, data: detPts },
+    ]
+  }, true);
+}
+
+// ============ 实时监测（在线模拟） ============
+let LIVE_ES = null;
+const LIVE = {
+  steps: [], anomCounts: [], maxDegs: [],
+  alerts: [], totalNodes: 0, totalAnom: 0,
+  ref: [], lastBatch: null, maxPoints: 120,
+  refTrend: {}, lastCalibStep: 0,   // {feature: {mu, sigma, delta, delta_pct, direction: 'up'|'down'|'flat'}}
+};
+
+function ensureLiveChart() {
+  const el = document.getElementById("liveChart");
+  if (!el || !el.clientWidth) return null;
+  if (!CHARTS.live) { CHARTS.live = echarts.init(el); CHARTS.live.setOption(baseLiveOption(), true); }
+  else CHARTS.live.resize();
+  return CHARTS.live;
+}
+
+function resetLive() {
+  stopLive();
+  LIVE.steps = []; LIVE.anomCounts = []; LIVE.maxDegs = [];
+  LIVE.alerts = []; LIVE.totalNodes = 0; LIVE.totalAnom = 0;
+  LIVE.ref = []; LIVE.lastBatch = null;
+  LIVE.refTrend = {}; LIVE.lastCalibStep = 0;
+  document.getElementById("lvNodes").textContent = "0";
+  document.getElementById("lvAnom").textContent = "0";
+  document.getElementById("lvRate").textContent = "0%";
+  document.getElementById("lvStep").textContent = "0";
+  document.getElementById("lvTime").textContent = "-";
+  document.getElementById("liveNodes").innerHTML =
+    '<div class="text-xs text-slate-400 py-6 text-center">离线标定完成后自动实时接入</div>';
+  document.getElementById("liveAlerts").innerHTML =
+    '<div class="text-slate-400 py-2">暂无异常事件</div>';
+  document.getElementById("liveRefBoard").innerHTML = "";
+  document.getElementById("liveCalibHint").textContent = "等待首次校准…";
+  document.getElementById("liveStatus").textContent = "";
+  if (CHARTS.live) {
+    CHARTS.live.clear();
+    CHARTS.live.setOption(baseLiveOption(), true);
+  }
+}
+
+function startLive() {
+  if (!RESULT) {
+    document.getElementById("liveStatus").textContent = "请先点击上方「开始演示」完成离线标定";
+    return;
+  }
+  if (LIVE_ES) return;
+  resetLive();
+  const k = RESULT.runs[0].best_k;
+  document.getElementById("liveK").textContent = k;
+  document.getElementById("liveStatus").textContent = "实时模拟中…（每秒 5 个节点）";
+  ensureLiveChart();
+
+  // === 前端版 LiveSimulator（纯 JS，用 result.json 里的真实融合序列模拟） ===
+  const features = RESULT.runs.map(r => r.feature);
+  const seriesLen = RESULT.runs[0].series.length;
+  const truth = RESULT.runs.map(r => r.series);        // [feat][step] 融合序列
+  const scale = truth.map(s => Math.max(...s.map(Math.abs)) / 2);
+
+  const BUF_SIZE = 120;
+  const buf = features.map((_, j) => truth[j].slice(0, BUF_SIZE));
+  let mu = features.map((_, j) => truth[j].slice(0, BUF_SIZE).reduce((a,b)=>a+b,0)/BUF_SIZE);
+  let sigma = features.map((_, j) => {
+    const m = mu[j];
+    const v = truth[j].slice(0, BUF_SIZE).reduce((a,b)=>a+(b-m)**2,0)/BUF_SIZE;
+    return Math.sqrt(v) || 1;
+  });
+  const NODES_PER_BATCH = 5;
+  const FAULT_RATE = 0.12;
+  const CALIB_EVERY = 60;
+  let ptr = BUF_SIZE;
+  let step = 0;
+  let totalNodes = 0;
+  let totalAnom = 0;
+  let nextNodeId = 1;
+
+  function refreshReference() {
+    sigma = sigma.map((_, j) => {
+      const m = buf[j].reduce((a,b)=>a+b,0)/buf[j].length;
+      const v = buf[j].reduce((a,b)=>a+(b-m)**2,0)/buf[j].length;
+      return Math.sqrt(v) || 1e-9;
+    });
+    mu = buf.map((b, j) => b.reduce((a,b)=>a+b,0)/b.length);
+  }
+
+  function makeOneNode() {
+    const t = truth.map(s => s[ptr % seriesLen]);
+    const noise = scale.map(sc => (Math.random()-0.5) * 1.2 * sc);
+    let readings = t.map((v, j) => v + noise[j]);
+    let fault = null, fault_metric = null;
+    if (Math.random() < FAULT_RATE) {
+      const types = ["偏置", "尖峰", "漂移"];
+      fault = types[Math.floor(Math.random()*types.length)];
+      const j = Math.floor(Math.random() * features.length);
+      const amp = (6 + Math.random()*8) * Math.max(sigma[j], 1e-9);
+      readings[j] += amp;
+      fault_metric = features[j];
+    }
+    const z = readings.map((v, j) => Math.abs(v - mu[j]) / sigma[j]);
+    const flags = z.map(v => v > k);
+    const degree = z.map(v => v / k);
+    const metrics = features.map((f, j) => ({
+      feature: f, value: +readings[j].toFixed(3), z: +z[j].toFixed(2),
+      degree: +degree[j].toFixed(2), anomaly: flags[j],
+    }));
+    const is_anom = flags.some(x => x);
+    totalNodes++;
+    if (is_anom) totalAnom++;
+    flags.forEach((bad, j) => {
+      if (!bad) {
+        buf[j].push(readings[j]);
+        if (buf[j].length > BUF_SIZE) buf[j].shift();
+      }
+    });
+    return { id: nextNodeId++, readings: metrics, anomaly: is_anom,
+             degree: +Math.max(...degree).toFixed(2),
+             fault_type: fault, fault_metric };
+  }
+
+  let wallNow = Date.now();
+  LIVE_ES = setInterval(() => {
+    ptr++; step++;
+    const wall = new Date(wallNow + step * 1000);
+    const pad = n => String(n).padStart(2, "0");
+    const tstamp = `${wall.getFullYear()}-${pad(wall.getMonth()+1)}-${pad(wall.getDate())} ${pad(wall.getHours())}:${pad(wall.getMinutes())}:${pad(wall.getSeconds())}`;
+
+    const nodes = [];
+    for (let i = 0; i < NODES_PER_BATCH; i++) nodes.push(makeOneNode());
+
+    const calibrated = step % CALIB_EVERY === 0;
+    let old_mu = null;
+    if (calibrated) {
+      old_mu = mu.slice();
+      refreshReference();
+    }
+
+    const ref_list = features.map((f, j) => {
+      const entry = { feature: f, mu: +mu[j].toFixed(3), sigma: +sigma[j].toFixed(3) };
+      if (calibrated && old_mu) {
+        const delta = mu[j] - old_mu[j];
+        const base = Math.max(Math.abs(old_mu[j]), 1e-6);
+        entry.prev_mu = +old_mu[j].toFixed(3);
+        entry.delta = +delta.toFixed(3);
+        entry.delta_pct = +(delta / base * 100).toFixed(2);
+      }
+      return entry;
+    });
+
+    handleLiveBatch({
+      step, time: tstamp, k, calibrated,
+      nodes, reference: ref_list,
+      stats: { total_nodes: totalNodes, anomalous_nodes: totalAnom,
+               anomaly_rate: +(totalAnom / Math.max(totalNodes, 1)).toFixed(4) },
+    });
+  }, 1000);
+}
+
+function stopLive() {
+  if (LIVE_ES) { clearInterval(LIVE_ES); LIVE_ES = null; }
+}
+
+function baseLiveOption() {
+  return {
+    tooltip: { trigger: "axis" },
+    legend: { top: 0, data: ["新增异常节点数", "最大异常程度"] },
+    grid: { top: 34, bottom: 28, left: 45, right: 45 },
+    xAxis: { type: "category", data: [] },
+    yAxis: [
+      { type: "value", name: "异常节点数", minInterval: 1 },
+      { type: "value", name: "异常程度", min: 0 },
+    ],
+    series: [
+      { name: "新增异常节点数", type: "bar", barWidth: "55%", itemStyle: { color: "#f59e0b" }, data: [] },
+      { name: "最大异常程度", type: "line", yAxisIndex: 1, smooth: true, showSymbol: false,
+        lineStyle: { width: 2, color: "#dc2626" }, itemStyle: { color: "#dc2626" }, data: [] },
+    ],
+  };
+}
+
+function handleLiveBatch(b) {
+  const anomCount = b.nodes.filter(n => n.anomaly).length;
+  const maxDeg = Math.max(...b.nodes.map(n => n.degree));
+
+  LIVE.steps.push(b.step);
+  LIVE.anomCounts.push(anomCount);
+  LIVE.maxDegs.push(maxDeg);
+  if (LIVE.steps.length > LIVE.maxPoints) {
+    LIVE.steps.shift(); LIVE.anomCounts.shift(); LIVE.maxDegs.shift();
+  }
+  LIVE.totalNodes = b.stats.total_nodes;
+  LIVE.totalAnom = b.stats.anomalous_nodes;
+  LIVE.ref = b.reference;
+  LIVE.lastBatch = b;
+
+  document.getElementById("lvNodes").textContent = b.stats.total_nodes;
+  document.getElementById("lvAnom").textContent = b.stats.anomalous_nodes;
+  document.getElementById("lvRate").textContent = (b.stats.anomaly_rate * 100).toFixed(1) + "%";
+  document.getElementById("lvStep").textContent = b.step;
+  document.getElementById("lvTime").textContent = b.time;
+
+  const status = document.getElementById("liveStatus");
+  status.textContent = b.calibrated
+    ? `第 ${b.step} 步 · 已用有效读数校准参考值`
+    : `第 ${b.step} 步 · 实时模拟中（每秒 5 个节点）`;
+  status.className = b.calibrated ? "text-xs text-[#f59e0b] font-medium" : "text-xs text-slate-500";
+
+  // 异常事件入流
+  b.nodes.forEach(n => {
+    if (!n.anomaly) return;
+    LIVE.alerts.unshift({
+      step: b.step, time: b.time, id: n.id,
+      metric: n.readings.find(m => m.anomaly),
+      degree: n.degree, fault: n.fault_type, faultMetric: n.fault_metric,
+    });
+  });
+  if (LIVE.alerts.length > 60) LIVE.alerts.length = 60;
+
+  renderLiveNodes(b.nodes);
+  renderLiveAlerts();
+  if (b.calibrated) {
+    // 校准批次：更新趋势（后端带了 delta_pct），同时刷新行情面板
+    b.reference.forEach(r => {
+      if (r.delta !== undefined) {
+        LIVE.refTrend[r.feature] = {
+          mu: r.mu, sigma: r.sigma,
+          prev_mu: r.prev_mu, delta: r.delta, delta_pct: r.delta_pct,
+          direction: r.delta > 0 ? "up" : (r.delta < 0 ? "down" : "flat"),
+        };
+      }
+    });
+    LIVE.lastCalibStep = b.step;
+    document.getElementById("liveCalibHint").textContent =
+      `第 ${b.step} 步已校准 · 下次校准 ${b.step + 60} 步后`;
+    document.getElementById("liveCalibHint").className =
+      "text-[11px] font-medium text-[#f59e0b]";
+  } else {
+    // 非校准批次：只更新当前 μ/σ，趋势沿用上一次校准的
+    b.reference.forEach(r => {
+      const t = LIVE.refTrend[r.feature];
+      if (t) { t.mu = r.mu; t.sigma = r.sigma; }
+    });
+  }
+  renderLiveRefBoard();
+
+  const chart = ensureLiveChart();
+  if (chart) {
+    chart.setOption({
+      xAxis: { data: LIVE.steps },
+      series: [{ data: LIVE.anomCounts }, { data: LIVE.maxDegs }],
+    });
+  }
+}
+
+function renderLiveNodes(nodes) {
+  const html = nodes.map(n => {
+    const badge = n.anomaly
+      ? `<span class="pill pill-red">异常 ${n.degree.toFixed(2)}×</span>`
+      : `<span class="pill pill-green">正常</span>`;
+    const cells = n.readings.map(m => {
+      const cls = m.anomaly
+        ? "bg-rose-100 border-rose-300 text-rose-700 font-semibold"
+        : "bg-white border-slate-200 text-slate-600";
+      const short = m.feature.split("(")[0];
+      return `<div class="rounded border ${cls} px-1 py-0.5 text-[10px] text-center">
+        <div>${short}</div><div class="mono">${m.value}</div></div>`;
+    }).join("");
+    const fault = n.anomaly && n.fault
+      ? `<div class="text-[10px] text-rose-500 mt-1">模拟故障：${n.fault} · ${n.faultMetric}</div>` : "";
+    return `<div class="rounded-lg border ${n.anomaly ? 'border-rose-300 bg-rose-50/50' : 'border-slate-200 bg-white'} p-2">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-xs font-semibold">节点 #${n.id}</span>${badge}
+      </div>
+      <div class="grid grid-cols-5 gap-1">${cells}</div>
+      ${fault}
+    </div>`;
+  }).join("");
+  document.getElementById("liveNodes").innerHTML = html;
+}
+
+function renderLiveAlerts() {
+  if (!LIVE.alerts.length) {
+    document.getElementById("liveAlerts").innerHTML = '<div class="text-slate-400 py-2">暂无异常事件</div>';
+    return;
+  }
+  document.getElementById("liveAlerts").innerHTML = LIVE.alerts.slice(0, 12).map(a => `
+    <div class="flex items-center gap-2 rounded border border-rose-200 bg-rose-50/50 px-2 py-1">
+      <span class="mono text-slate-400 shrink-0">#${a.step}</span>
+      <span class="font-semibold text-rose-700 shrink-0">节点 ${a.id}</span>
+      <span class="text-slate-600">${a.metric ? a.metric.feature : "-"}</span>
+      <span class="mono text-rose-600">z=${a.metric ? a.metric.z : "-"}</span>
+      <span class="pill pill-red shrink-0">${a.degree.toFixed(2)}×</span>
+      ${a.fault ? `<span class="text-[10px] text-slate-400">模拟:${a.fault}</span>` : ""}
+    </div>`).join("");
+}
+
+function renderLiveRefBoard() {
+  const board = document.getElementById("liveRefBoard");
+  const k = RESULT ? RESULT.runs[0].best_k : 3;
+  if (!board) return;
+
+  if (!LIVE.ref.length) {
+    board.innerHTML = '<div class="text-xs text-slate-400 text-center py-4">等待首次参考值…</div>';
+    return;
+  }
+
+  const makeRow = (ref) => {
+    const trend = LIVE.refTrend[ref.feature];
+    const short = ref.feature.split("(")[0];
+    const low = (ref.mu - k * ref.sigma).toFixed(2);
+    const high = (ref.mu + k * ref.sigma).toFixed(2);
+    let arrow = "", deltaHtml = "";
+    if (trend) {
+      if (trend.direction === "up") {
+        arrow = '<span class="text-[#dc2626] font-bold">▲</span>';
+        deltaHtml = `<span class="mono text-[#dc2626] text-xs font-bold">+${trend.delta_pct}%</span>
+                    <span class="mono text-[#dc2626]/70 text-[10px] ml-1">+${trend.delta}</span>`;
+      } else if (trend.direction === "down") {
+        arrow = '<span class="text-[#16a34a] font-bold">▼</span>';
+        deltaHtml = `<span class="mono text-[#16a34a] text-xs font-bold">${trend.delta_pct}%</span>
+                    <span class="mono text-[#16a34a]/70 text-[10px] ml-1">${trend.delta}</span>`;
+      } else {
+        arrow = '<span class="text-slate-400">—</span>';
+        deltaHtml = '<span class="mono text-slate-400 text-xs">持平</span>';
+      }
+    } else {
+      deltaHtml = '<span class="text-[10px] text-slate-400 ml-1">未校准</span>';
+    }
+
+    return `<div class="flex items-center gap-3 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-[#fafcf8] transition-colors">
+      <div class="w-20 shrink-0">
+        <div class="text-sm font-semibold text-[#2a2d30]">${short}</div>
+        <div class="text-[10px] text-slate-400 leading-tight">${ref.feature}</div>
+      </div>
+      <div class="w-20 shrink-0 text-center">
+        <div class="mono text-lg font-bold text-[#2a2d30] leading-none">${ref.mu}</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">μ</div>
+      </div>
+      <div class="w-16 shrink-0 text-center">
+        ${arrow}
+        ${deltaHtml}
+      </div>
+      <div class="flex-1 min-w-0 text-right">
+        <div class="mono text-xs text-slate-600">${low} ~ ${high}</div>
+        <div class="text-[10px] text-slate-400">异常边界 μ±kσ · σ=${ref.sigma}</div>
+      </div>
+    </div>`;
+  };
+
+  board.innerHTML = LIVE.ref.map(makeRow).join("");
+}
+
+
+// ============ 消融与分型 ============
+function renderAblation() {
+  const o = RESULT.rmse.overall;
+  const el1 = document.getElementById("rmseBarChart");
+  if (!CHARTS.rmseBar) CHARTS.rmseBar = echarts.init(el1); else CHARTS.rmseBar.resize();
+  CHARTS.rmseBar.setOption({
+    tooltip: { trigger: "axis" },
+    grid: { top: 30, bottom: 40, left: 55, right: 20 },
+    xAxis: { type: "category", data: ["单节点平均", "加权平均融合", "卡尔曼滤波融合"] },
+    yAxis: { type: "value", name: "整体 RMSE" },
+    series: [{ type: "bar", barWidth: "48%", label: { show: true, position: "top" },
+      data: [
+        { value: o.single, itemStyle: { color: "#94a3b8" } },
+        { value: o.weighted, itemStyle: { color: "#f59e0b" } },
+        { value: o.kalman, itemStyle: { color: "#4C7A5A" } },
+      ] }]
+  }, true);
+
+  const na = RESULT.node_ablation;
+  const el2 = document.getElementById("nodeAblationChart");
+  if (!CHARTS.nodeAblation) CHARTS.nodeAblation = echarts.init(el2); else CHARTS.nodeAblation.resize();
+  CHARTS.nodeAblation.setOption({
+    tooltip: { trigger: "axis" },
+    grid: { top: 30, bottom: 40, left: 55, right: 20 },
+    xAxis: { type: "category", data: na.map(d => d.n_nodes), name: "参与融合节点数" },
+    yAxis: { type: "value", name: "整体 RMSE" },
+    series: [{ type: "line", smooth: true, symbolSize: 10, label: { show: true },
+      lineStyle: { width: 3, color: "#4C7A5A" }, itemStyle: { color: "#4C7A5A" },
+      areaStyle: { color: "rgba(76,122,90,0.12)" },
+      data: na.map(d => d.rmse) }]
+  }, true);
+
+  renderBreakdown();
+}
+
+function renderBreakdown() {
+  const bd = RESULT.anomaly_breakdown[CURRENT_FEATURE_IDX];
+  const el = document.getElementById("breakdownChart");
+  if (!CHARTS.breakdown) CHARTS.breakdown = echarts.init(el); else CHARTS.breakdown.resize();
+  const types = ["尖峰", "阶跃", "漂移"];
+  const isoRates = types.map(t => +(bd.types[t].iso.rate * 100).toFixed(1));
+  const thrRates = types.map(t => +(bd.types[t].thr.rate * 100).toFixed(1));
+  CHARTS.breakdown.setOption({
+    title: { text: bd.feature + " · 三类异常检出率对比（%）", left: "center", textStyle: { fontSize: 13 } },
+    tooltip: { trigger: "axis", valueFormatter: v => v + "%" },
+    legend: { top: 28, data: ["孤立森林", "3σ 阈值"] },
+    grid: { top: 70, bottom: 40, left: 55, right: 30 },
+    xAxis: { type: "category", data: types.map(t => `${t}(${bd.types[t].iso.total})`) },
+    yAxis: { type: "value", name: "检出率 %", max: 100 },
+    series: [
+      { name: "孤立森林", type: "bar", data: isoRates, itemStyle: { color: "#4C7A5A" },
+        label: { show: true, position: "top", formatter: "{c}%" } },
+      { name: "3σ 阈值", type: "bar", data: thrRates, itemStyle: { color: "#f59e0b" },
+        label: { show: true, position: "top", formatter: "{c}%" } },
+    ]
+  }, true);
+}
+
+// ============ 在线调参 ============
+function syncTuneSliders() {
+  const run = RESULT.runs[CURRENT_FEATURE_IDX];
+  const ov = TUNE_OVERRIDE[CURRENT_FEATURE_IDX];
+  const k = ov ? ov.k : run.best_k;
+  const cont = ov ? ov.cont : run.best_cont;
+  const kS = document.getElementById("kSlider");
+  const cS = document.getElementById("contSlider");
+  if (kS) { kS.value = k; document.getElementById("kVal").textContent = Number(k).toFixed(1); }
+  if (cS) { cS.value = cont; document.getElementById("contVal").textContent = Number(cont).toFixed(3); }
+}
+
+(function bindTuneControls() {
+  const kS = document.getElementById("kSlider");
+  const cS = document.getElementById("contSlider");
+  kS.addEventListener("input", () => { document.getElementById("kVal").textContent = Number(kS.value).toFixed(1); });
+  cS.addEventListener("input", () => { document.getElementById("contVal").textContent = Number(cS.value).toFixed(3); });
+
+  document.getElementById("applyTune").addEventListener("click", async () => {
+    if (!RESULT) return;
+    const status = document.getElementById("tuneStatus");
+    status.textContent = "部署版暂不支持在线重算，请在本地 python app.py 下使用此功能";
+    status.className = "text-xs text-[#f59e0b]";
+  });
+
+  document.getElementById("resetTune").addEventListener("click", () => {
+    delete TUNE_OVERRIDE[CURRENT_FEATURE_IDX];
+    syncTuneSliders();
+    renderDetectChart();
+    renderDetect();
+    const status = document.getElementById("tuneStatus");
+    status.textContent = "已恢复为网格调参选出的最优参数";
+    status.className = "text-xs text-[#4C7A5A]";
+  });
+})();
+
+// 窗口 resize 时重绘 ECharts
+window.addEventListener("resize", () => {
+  Object.values(CHARTS).forEach(c => { if (c) c.resize(); });
+});
+</script>
+</body>
+</html>
